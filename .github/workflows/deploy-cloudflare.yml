@@ -92,8 +92,10 @@ jobs:
             if (created.playerState.hp === guestProfile.hp) throw new Error("Player profile isolation failed");
 
             const battleAtGuest = next(guest, "battle_update", m => m.battle?.status === "active");
+            const battleErrorAtGuest = next(guest, "room_error").then(m => { throw new Error("Guest received room_error during battle_start: " + m.message); });
+            const battleErrorAtHost = next(host, "room_error").then(m => { throw new Error("Host received room_error during battle_start: " + m.message); });
             send(host, { type: "battle_start", enemy: { name: "Sentinela de Doom", hp: 120, damage: 9, defense: 2 } });
-            const battleMessage = await battleAtGuest;
+            const battleMessage = await Promise.race([battleAtGuest, battleErrorAtGuest, battleErrorAtHost]);
             const battleHeroes = battleMessage.battle.heroes;
             if (Object.keys(battleHeroes).length !== 2) throw new Error("Battle did not include both heroes");
             if (battleHeroes[created.playerId]?.classId !== "guardian" || battleHeroes[joined.playerId]?.classId !== "mystic") throw new Error("Battle heroes are not independent");
