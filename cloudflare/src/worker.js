@@ -23,6 +23,15 @@ function safeName(name) {
 function safeClass(id) {
   return ["guardian", "engineer", "mystic", "tactician"].includes(id) ? id : "guardian";
 }
+function heroDefaults(classId) {
+  const values = {
+    guardian: { hp: 132, maxHp: 132, energy: 75, maxEnergy: 75, level: 1, might: 7, tech: 2, mystic: 1, charisma: 2 },
+    engineer: { hp: 96, maxHp: 96, energy: 110, maxEnergy: 110, level: 1, might: 3, tech: 7, mystic: 1, charisma: 2 },
+    mystic: { hp: 102, maxHp: 102, energy: 120, maxEnergy: 120, level: 1, might: 2, tech: 2, mystic: 7, charisma: 3 },
+    tactician: { hp: 108, maxHp: 108, energy: 100, maxEnergy: 100, level: 1, might: 3, tech: 3, mystic: 1, charisma: 7 }
+  };
+  return { ...values[safeClass(classId)], inventory: { medkit: 2 }, equipment: [] };
+}
 async function passwordRecord(password) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
@@ -88,6 +97,7 @@ export class BattleworldRooms {
       code: room.code,
       hostId: room.hostId,
       maxPlayers: MAX_PLAYERS,
+      battle: room.battle ? { id: room.battle.id, enemy: room.battle.enemy, feed: room.battle.feed, turn: room.battle.turn, heroes: Object.values(room.battle.heroes).map(h => ({ playerId: h.playerId, name: h.name, classId: h.classId, hp: h.hp, maxHp: h.maxHp, energy: h.energy, maxEnergy: h.maxEnergy, guard: h.guard, defeated: h.defeated })) } : null,
       inviteUrls: [],
       players: Object.values(room.players).map(p => ({
         id: p.id, name: p.name, classId: p.classId, connected: connected.has(p.id)
@@ -111,7 +121,7 @@ export class BattleworldRooms {
     ws.serializeAttachment({ code: room.code, playerId: player.id });
     this.send(ws, {
       type: "room_joined", room: this.roomView(room), playerId: player.id,
-      resumeToken: player.resumeToken, proposals: room.proposals, chat: room.chat, gameState: room.gameState
+      resumeToken: player.resumeToken, proposals: room.proposals, chat: room.chat, gameState: room.gameState, playerState: player.profile, battle: room.battle || null
     });
     await this.persist();
     this.broadcastRoom(room);
@@ -150,10 +160,10 @@ export class BattleworldRooms {
       let code = randomCode();
       while (this.rooms[code]) code = randomCode();
       const id = crypto.randomUUID();
-      const player = { id, resumeToken: randomToken(), name: safeName(message.name), classId: safeClass(message.classId) };
+      const player = { id, resumeToken: randomToken(), name: safeName(message.name), classId: safeClass(message.classId), profile: heroDefaults(safeClass(message.classId)) };
       const room = {
         code, password: await passwordRecord(password), hostId: id,
-        players: { [id]: player }, proposals: [], chat: [], gameState: null, createdAt: Date.now(), updatedAt: Date.now()
+        players: { [id]: player }, proposals: [], chat: [], gameState: null, battle: null, createdAt: Date.now(), updatedAt: Date.now()
       };
       this.rooms[code] = room;
       await this.joined(ws, room, player);
@@ -167,7 +177,7 @@ export class BattleworldRooms {
       if (!await verifyPassword(String(message.password || ""), room.password)) return this.send(ws, { type: "room_error", message: "Senha incorreta." });
       if (!room.players || Object.keys(room.players).length >= MAX_PLAYERS) return this.send(ws, { type: "room_error", message: "Esta sala já está cheia." });
       const id = crypto.randomUUID();
-      const player = { id, resumeToken: randomToken(), name: safeName(message.name), classId: safeClass(message.classId) };
+      const player = { id, resumeToken: randomToken(), name: safeName(message.name), classId: safeClass(message.classId), profile: heroDefaults(safeClass(message.classId)) };
       room.players[id] = player; room.updatedAt = Date.now();
       await this.joined(ws, room, player);
       this.sendRoom(room, { type: "chat_update", chat: room.chat });
@@ -195,6 +205,85 @@ export class BattleworldRooms {
     const player = room?.players?.[attachment?.playerId];
     if (!room || !player) return this.send(ws, { type: "room_error", message: "Você não está em uma sala." });
 
+    if (type === "player_state_update") {
+      if (!message.profile || typeof message.profile !== "object") return;
+      const p = player.profile || (player.profile = heroDefaults(player.classId));
+      const incoming = message.profile;
+      for (const key of ["hp", "maxHp", "energy", "maxEnergy", "level", "might", "tech", "mystic", "charisma"]) {
+        if (Number.isFinite(incoming[key])) p[key] = Math.max(0, Math.min(99999, Math.floor(incoming[key])));
+      }
+      if (incoming.inventory && typeof incoming.inventory === "object") {
+        p.inventory = { ...(p.inventory || {}) };
+        for (const key of ["medkit"]) if (Number.isFinite(incoming.inventory[key])) p.inventory[key] = Math.max(0, Math.min(999, Math.floor(incoming.inventory[key])));
+      }
+      if (Array.isArray(incoming.equipment)) p.equipment = incoming.equipment.filter(x => ["armor"].includes(x)).slice(0, 8);
+      room.updatedAt = Date.now(); await this.persist();
+      this.sendRoom(room, { type: "player_state", playerId: player.id, profile: p });
+      return;
+    }
+    if (type === "battle_start") {
+      if (player.id !== room.hostId) return;
+      const enemy = message.enemy;
+      if (!enemy || typeof enemy !== "object" || !Number.isFinite(enemy.hp) || enemy.hp <= 0) return;
+      const heroes = {};
+      for (const p of Object.values(room.players)) {
+        const profile = p.profile || heroDefaults(p.classId);
+        heroes[p.id] = { playerId: p.id, name: p.name, classId: p.classId, hp: profile.hp, maxHp: profile.maxHp, energy: profile.energy, maxEnergy: profile.maxEnergy, might: profile.might, tech: profile.tech, mystic: profile.mystic, charisma: profile.charisma, inventory: { ...(profile.inventory || {}) }, equipment: [...(profile.equipment || [])], guard: false, defeated: profile.hp <= 0, acted: false };
+      }
+      room.battle = { id: crypto.randomUUID(), enemy: { name: String(enemy.name || "Ameaça").slice(0, 80), icon: String(enemy.icon || "☠️").slice(0, 8), hp: Math.min(100000, Math.floor(enemy.hp)), maxHp: Math.min(100000, Math.floor(enemy.hp)), damage: Math.max(1, Math.min(999, Math.floor(enemy.damage || 8))), defense: Math.max(0, Math.min(999, Math.floor(enemy.defense || 0))) }, heroes, feed: [String(enemy.intro || "A batalha começou.").slice(0, 180)], turn: 1, status: "active" };
+      room.updatedAt = Date.now(); await this.persist();
+      this.sendRoom(room, { type: "battle_update", battle: room.battle });
+      return;
+    }
+    if (type === "battle_action") {
+      const battle = room.battle;
+      const hero = battle?.heroes?.[player.id];
+      if (!battle || battle.status !== "active" || !hero || hero.defeated) return;
+      const action = String(message.action || "");
+      let damage = 0, note = "";
+      const enemy = battle.enemy;
+      if (action === "attack") damage = 8 + hero.might * 2 + hero.level;
+      else if (action === "skill") {
+        const cost = 30;
+        if (hero.energy < cost) return this.send(ws, { type: "room_error", message: "Energia insuficiente." });
+        hero.energy -= cost;
+        const stat = hero.classId === "engineer" ? hero.tech : hero.classId === "mystic" ? hero.mystic : hero.classId === "tactician" ? hero.charisma : hero.might;
+        damage = 15 + stat * 3 + hero.level * 2;
+      } else if (action === "guard") {
+        hero.guard = true; hero.energy = Math.min(hero.maxEnergy, hero.energy + 12);
+        note = hero.name + " assume uma postura defensiva.";
+      } else if (action === "item") {
+        if ((hero.inventory.medkit || 0) < 1) return this.send(ws, { type: "room_error", message: "Sem kits de estabilização." });
+        hero.inventory.medkit--; const healed = Math.min(45, hero.maxHp - hero.hp); hero.hp += healed;
+        note = hero.name + " recupera " + healed + " PV.";
+      } else return;
+      if (damage > 0) {
+        damage = Math.max(1, damage - enemy.defense);
+        enemy.hp = Math.max(0, enemy.hp - damage);
+        note = hero.name + " causa " + damage + " de dano.";
+      }
+      battle.feed.push(note); battle.feed = battle.feed.slice(-30);
+      if (enemy.hp <= 0) {
+        battle.status = "won";
+        battle.feed.push(enemy.name + " foi derrotado!");
+      } else {
+        const living = Object.values(battle.heroes).filter(h => !h.defeated);
+        const target = living[(battle.turn - 1) % living.length] || hero;
+        let received = Math.max(1, enemy.damage - (target.guard ? Math.ceil(enemy.damage * .62) : 0) - (target.equipment.includes("armor") ? 4 : 0));
+        target.guard = false; target.hp = Math.max(0, target.hp - received); target.energy = Math.min(target.maxEnergy, target.energy + 5);
+        battle.feed.push(enemy.name + " ataca " + target.name + ": " + received + " de dano.");
+        if (target.hp <= 0) { target.defeated = true; battle.feed.push(target.name + " foi derrotado, mas a equipe continua."); }
+        if (Object.values(battle.heroes).every(h => h.defeated)) { battle.status = "lost"; battle.feed.push("Toda a equipe foi derrotada."); }
+        battle.turn++;
+      }
+      const current = player.profile || (player.profile = heroDefaults(player.classId));
+      for (const key of ["hp", "energy"]) current[key] = hero[key];
+      current.inventory = { ...hero.inventory };
+      room.updatedAt = Date.now(); await this.persist();
+      this.sendRoom(room, { type: "battle_update", battle });
+      this.sendRoom(room, { type: "player_state", playerId: player.id, profile: current });
+      return;
+    }
     if (type === "state_update") {
       // Todos os participantes podem enviar decisões e atualizações da campanha.
       // A identidade do jogador vem do WebSocket autenticado, nunca do payload.
