@@ -110,17 +110,10 @@ export class BattleworldRooms {
     await this.ready;
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
-    server.accept();
+    // Use Durable Objects' hibernation WebSocket API. It keeps sockets
+    // visible to getWebSockets() and dispatches messages to the class handlers.
+    this.state.acceptWebSocket(server);
     server.serializeAttachment({ code: "", playerId: "" });
-    server.addEventListener("message", (event) => {
-      this.webSocketMessage(server, event.data);
-    });
-    server.addEventListener("close", () => {
-      this.webSocketClose(server);
-    });
-    server.addEventListener("error", () => {
-      this.webSocketError(server);
-    });
     return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketMessage(ws, raw) {
