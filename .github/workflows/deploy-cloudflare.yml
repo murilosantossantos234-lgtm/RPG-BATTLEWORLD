@@ -35,33 +35,73 @@ jobs:
           console.log("Health check passed:", body);
           NODE
 
-      - name: Verify multiplayer WebSocket
+      - name: Verify two-player decisions, synchronization and chat
         run: |
           node --input-type=module <<'NODE'
-          const ws = new WebSocket("wss://battleworld-rpg-rooms.murilosantossantos325.workers.dev/ws");
-          const timeout = setTimeout(() => { ws.close(); process.exit(1); }, 15000);
-          ws.addEventListener("open", () => {
-            ws.send(JSON.stringify({ type: "create_room", name: "HealthCheck", classId: "guardian", password: "smoke-test-1234" }));
-          });
-          ws.addEventListener("message", (event) => {
-            const msg = JSON.parse(event.data);
-            if (msg.type === "room_joined") {
-              console.log("WebSocket room test passed:", msg.room.code);
-              ws.send(JSON.stringify({ type: "leave_room" }));
-              clearTimeout(timeout);
-              ws.close();
-              process.exit(0);
-            }
-            if (msg.type === "room_error") {
-              console.error("WebSocket room test failed:", msg.message);
-              clearTimeout(timeout);
-              ws.close();
-              process.exit(1);
-            }
-          });
-          ws.addEventListener("error", () => {
-            console.error("WebSocket connection failed");
-            clearTimeout(timeout);
-            process.exit(1);
-          });
+          const url = "wss://battleworld-rpg-rooms.murilosantossantos325.workers.dev/ws";
+          const password = "battleworld-ci-" + crypto.randomUUID().slice(0, 8);
+          const sockets = [];
+          const queues = new Map();
+          const waiters = new Map();
+          function connect() {
+            const ws = new WebSocket(url);
+            sockets.push(ws);
+            queues.set(ws, []);
+            waiters.set(ws, []);
+            ws.addEventListener("message", event => {
+              const msg = JSON.parse(event.data);
+              const index = waiters.get(ws).findIndex(w => w.match(msg));
+              if (index >= 0) waiters.get(ws).splice(index, 1)[0].resolve(msg);
+              else queues.get(ws).push(msg);
+            });
+            return new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error("WebSocket open timeout")), 15000);
+              ws.addEventListener("open", () => { clearTimeout(timer); resolve(ws); }, { once: true });
+              ws.addEventListener("error", () => { clearTimeout(timer); reject(new Error("WebSocket connection failed")); }, { once: true });
+            });
+          }
+          function next(ws, type, predicate = () => true) {
+            const q = queues.get(ws);
+            const index = q.findIndex(m => m.type === type && predicate(m));
+            if (index >= 0) return Promise.resolve(q.splice(index, 1)[0]);
+            return new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error("Timeout waiting for " + type)), 15000);
+              waiters.get(ws).push({ match: m => {
+                if (m.type !== type || !predicate(m)) return false;
+                clearTimeout(timer);
+                return true;
+              }, resolve });
+            });
+          }
+          function send(ws, value) { ws.send(JSON.stringify(value)); }
+          try {
+            const host = await connect();
+            send(host, { type: "create_room", name: "Host CI", classId: "guardian", password });
+            const created = await next(host, "room_joined");
+            const guest = await connect();
+            send(guest, { type: "join_room", code: created.room.code, name: "Player 2 CI", classId: "mystic", password });
+            const joined = await next(guest, "room_joined");
+            if (joined.room.players.length !== 2) throw new Error("Room did not contain two players");
+            await next(host, "room_update", m => m.room.players.length === 2);
+
+            const guestState = { scene: "ci-multiplayer-check", updatedBy: joined.playerId, marker: crypto.randomUUID() };
+            const stateAtHost = next(host, "game_state", m => m.state?.marker === guestState.marker);
+            send(guest, { type: "state_update", state: guestState });
+            await stateAtHost;
+
+            const chatAtHost = next(host, "chat_update", m => m.chat?.some(c => c.text === "hello-from-player-2"));
+            send(guest, { type: "chat", text: "hello-from-player-2" });
+            await chatAtHost;
+
+            const hostState = { ...guestState, marker: guestState.marker + "-host" };
+            const stateAtGuest = next(guest, "game_state", m => m.state?.marker === hostState.marker);
+            send(host, { type: "state_update", state: hostState });
+            await stateAtGuest;
+
+            console.log("Two-player test passed: join, guest/host state updates and chat synchronization.");
+            send(host, { type: "leave_room" });
+            send(guest, { type: "leave_room" });
+          } finally {
+            for (const ws of sockets) try { ws.close(); } catch {}
+          }
           NODE
