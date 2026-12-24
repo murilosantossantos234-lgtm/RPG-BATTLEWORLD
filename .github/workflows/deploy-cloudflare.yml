@@ -82,7 +82,26 @@ jobs:
             send(guest, { type: "join_room", code: created.room.code, name: "Player 2 CI", classId: "mystic", password });
             const joined = await next(guest, "room_joined");
             if (joined.room.players.length !== 2) throw new Error("Room did not contain two players");
+            if (created.playerState.classId !== "guardian" || joined.playerState.classId !== "mystic") throw new Error("Independent player profiles were not initialized");
             await next(host, "room_update", m => m.room.players.length === 2);
+
+            const guestProfile = { ...joined.playerState, hp: 77, energy: 91, inventory: { medkit: 1 } };
+            const profileAtHost = next(host, "player_state", m => m.playerId === joined.playerId && m.profile?.hp === 77);
+            send(guest, { type: "player_state_update", profile: guestProfile });
+            await profileAtHost;
+            if (created.playerState.hp === guestProfile.hp) throw new Error("Player profile isolation failed");
+
+            const battleAtGuest = next(guest, "battle_update", m => m.battle?.status === "active");
+            send(host, { type: "battle_start", enemy: { name: "Sentinela de Doom", hp: 120, damage: 9, defense: 2 } });
+            const battleMessage = await battleAtGuest;
+            const battleHeroes = battleMessage.battle.heroes;
+            if (Object.keys(battleHeroes).length !== 2) throw new Error("Battle did not include both heroes");
+            if (battleHeroes[created.playerId]?.classId !== "guardian" || battleHeroes[joined.playerId]?.classId !== "mystic") throw new Error("Battle heroes are not independent");
+
+            const battleAtHost = next(host, "battle_update", m => m.battle?.enemy?.hp < 120);
+            send(guest, { type: "battle_action", action: "attack" });
+            const changedBattle = await battleAtHost;
+            if (changedBattle.battle.heroes[joined.playerId].name !== "Player 2 CI") throw new Error("Guest hero identity was not retained");
 
             const guestState = { scene: "ci-multiplayer-check", updatedBy: joined.playerId, marker: crypto.randomUUID() };
             const stateAtHost = next(host, "game_state", m => m.state?.marker === guestState.marker);
@@ -98,7 +117,7 @@ jobs:
             send(host, { type: "state_update", state: hostState });
             await stateAtGuest;
 
-            console.log("Two-player test passed: join, guest/host state updates and chat synchronization.");
+            console.log("Two-player test passed: independent player profiles, two distinct heroes in one battle, guest battle action, campaign state sync and chat.");
             send(host, { type: "leave_room" });
             send(guest, { type: "leave_room" });
           } finally {
