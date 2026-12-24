@@ -249,6 +249,7 @@ export class BattleworldRooms {
       room.battle = { id: crypto.randomUUID(), enemy: { name: String(enemy.name || "Ameaça").slice(0, 80), icon: String(enemy.icon || "☠️").slice(0, 8), hp: Math.min(100000, Math.floor(enemy.hp)), maxHp: Math.min(100000, Math.floor(enemy.hp)), damage: Math.max(1, Math.min(999, Math.floor(enemy.damage || 8))), defense: Math.max(0, Math.min(999, Math.floor(enemy.defense || 0))) }, heroes, feed: [String(enemy.intro || "A batalha começou.").slice(0, 180)], turn: 1, status: "active" };
       room.updatedAt = Date.now(); await this.persist();
       console.log("DO_BATTLE_CREATED", JSON.stringify({ code: room.code, battleId: room.battle.id, heroCount: Object.keys(heroes).length }));
+      this.send(ws, { type: "battle_started", battleId: room.battle.id, heroCount: Object.keys(heroes).length });
       this.sendRoom(room, { type: "battle_update", battle: room.battle });
       return;
     }
