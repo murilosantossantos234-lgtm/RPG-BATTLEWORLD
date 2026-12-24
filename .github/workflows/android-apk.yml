@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "Battleworld_RPG_GitHub_Source.zip"
+      - "Battleworld_RPG_Cloud_Multiplayer_Source.zip"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
