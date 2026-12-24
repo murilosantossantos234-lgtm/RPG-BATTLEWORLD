@@ -132,8 +132,9 @@ export class BattleworldRooms {
     try {
       await this.handleWebSocketMessage(ws, raw);
     } catch (error) {
-      console.error("DO_WS_MESSAGE_ERROR", error?.stack || String(error));
-      this.send(ws, { type: "room_error", message: "Erro interno ao processar mensagem." });
+      const detail = String(error?.stack || error?.message || error).slice(0, 1800);
+      console.error("DO_WS_MESSAGE_ERROR", detail);
+      this.send(ws, { type: "room_error", message: "DIAGNOSTIC: " + detail });
     }
   }
   async handleWebSocketMessage(ws, raw) {
