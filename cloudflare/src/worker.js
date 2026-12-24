@@ -1,6 +1,7 @@
 const MAX_PLAYERS = 6;
 const MAX_ROOMS = 60;
 const ROOM_TTL = 7 * 24 * 60 * 60 * 1000;
+const PASSWORD_ITERATIONS = 100000;
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -25,14 +26,14 @@ function safeClass(id) {
 async function passwordRecord(password) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" }, key, 256);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: PASSWORD_ITERATIONS, hash: "SHA-256" }, key, 256);
   return { salt: [...salt].map(x => x.toString(16).padStart(2, "0")).join(""), hash: [...new Uint8Array(bits)].map(x => x.toString(16).padStart(2, "0")).join("") };
 }
 async function verifyPassword(password, record) {
   if (!record) return false;
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
   const salt = Uint8Array.from(record.salt.match(/.{2}/g).map(x => parseInt(x, 16)));
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" }, key, 256);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: PASSWORD_ITERATIONS, hash: "SHA-256" }, key, 256);
   const actual = [...new Uint8Array(bits)].map(x => x.toString(16).padStart(2, "0")).join("");
   return actual === record.hash;
 }
@@ -120,8 +121,6 @@ export class BattleworldRooms {
     console.log("DO_FETCH_START", JSON.stringify({ upgrade: request.headers.get("Upgrade") }));
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
-    // Use Durable Objects' hibernation WebSocket API. It keeps sockets
-    // visible to getWebSockets() and dispatches messages to the class handlers.
     this.state.acceptWebSocket(server);
     server.serializeAttachment({ code: "", playerId: "" });
     console.log("DO_FETCH_ACCEPTED");
@@ -132,9 +131,8 @@ export class BattleworldRooms {
     try {
       await this.handleWebSocketMessage(ws, raw);
     } catch (error) {
-      const detail = String(error?.stack || error?.message || error).slice(0, 1800);
-      console.error("DO_WS_MESSAGE_ERROR", detail);
-      this.send(ws, { type: "room_error", message: "DIAGNOSTIC: " + detail });
+      console.error("DO_WS_MESSAGE_ERROR", error?.stack || String(error));
+      this.send(ws, { type: "room_error", message: "Erro interno ao processar mensagem." });
     }
   }
   async handleWebSocketMessage(ws, raw) {
