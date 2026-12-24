@@ -46,6 +46,36 @@ jobs:
           test -f project/android/app/src/main/assets/index.html
           grep -q "battleworld-rpg-rooms.murilosantossantos325.workers.dev/ws" project/android/app/src/main/assets/index.html
 
+      - name: Enable gameplay actions for every participant
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+          p = Path("project/android/app/src/main/assets/index.html")
+          s = p.read_text(encoding="utf-8")
+          replacements = [
+            ("function publishGameState(){if(isRoomHost()&&state)roomSend({type:'state_update',state});}",
+             "function publishGameState(){if(roomConnected()&&state)roomSend({type:'state_update',state});}"),
+            ("if(b.dataset.choice){if(roomInfo&&!isRoomHost()){const c=sceneData().choices.find(x=>x[0]===b.dataset.choice);submitRoomProposal('choice',b.dataset.choice,c?.[1]||b.dataset.choice);}else handleChoice(b.dataset.choice);return;}",
+             "if(b.dataset.choice){handleChoice(b.dataset.choice);return;}"),
+            ("if(b.dataset.combat){if(roomInfo&&!isRoomHost()){submitRoomProposal('combat',b.dataset.combat,\`Combate: \${b.dataset.combat}\`);return;}if(b.dataset.combat==='retreat'){if(confirm('Recuar deste combate?')){loseCombat();}return;}playerHit(b.dataset.combat);return;}",
+             "if(b.dataset.combat){if(b.dataset.combat==='retreat'){if(confirm('Recuar deste combate?')){loseCombat();}return;}playerHit(b.dataset.combat);return;}"),
+            ("if(b.dataset.item){if(roomInfo&&!isRoomHost()){submitRoomProposal('item',b.dataset.item,\`Usar item: \${itemDefs[b.dataset.item]?.name||b.dataset.item}\`);return;}doItem(b.dataset.item);return;}",
+             "if(b.dataset.item){doItem(b.dataset.item);return;}"),
+            ("if(b.dataset.stat){if(roomInfo&&!isRoomHost()){submitRoomProposal('stat',b.dataset.stat,\`Aprimorar atributo: \${b.dataset.stat}\`);return;}spendStat(b.dataset.stat);return;}",
+             "if(b.dataset.stat){spendStat(b.dataset.stat);return;}"),
+            ("if(roomInfo&&!isRoomHost()&&b.dataset.action==='equiparmor'){submitRoomProposal('action','equiparmor','Equipar placas de vibranium');return;}",
+             ""),
+            ("Nesta primeira versão, o anfitrião mantém a campanha principal e valida as ações sugeridas pelos amigos.",
+             "Todos os participantes podem escolher ações, lutar, usar itens e evoluir atributos. As mudanças são sincronizadas na campanha compartilhada.")
+          ]
+          for old, new in replacements:
+              if old not in s:
+                  raise SystemExit("Patch target not found: " + old[:90])
+              s = s.replace(old, new)
+          p.write_text(s, encoding="utf-8")
+          print("Participant gameplay patch applied.")
+          PY
+
       - name: Build debug APK
         run: gradle -p project/android assembleDebug --no-daemon
 
