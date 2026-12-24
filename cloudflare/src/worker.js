@@ -196,7 +196,8 @@ export class BattleworldRooms {
     if (!room || !player) return this.send(ws, { type: "room_error", message: "Você não está em uma sala." });
 
     if (type === "state_update") {
-      if (player.id !== room.hostId) return this.send(ws, { type: "room_error", message: "Somente o anfitrião pode atualizar a campanha." });
+      // Todos os participantes podem enviar decisões e atualizações da campanha.
+      // A identidade do jogador vem do WebSocket autenticado, nunca do payload.
       if (!message.state || typeof message.state !== "object" || JSON.stringify(message.state).length > 500000) return;
       room.gameState = message.state;
       room.updatedAt = Date.now(); await this.persist();
