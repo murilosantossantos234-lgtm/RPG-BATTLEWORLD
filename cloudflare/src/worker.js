@@ -42,10 +42,18 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json({ online: true, service: "Battleworld RPG Cloud Rooms", version: "1.0.0" });
     if (url.pathname !== "/ws" && url.pathname !== "/ws2") return json({ service: "Battleworld RPG Cloud Rooms", websocket: "/ws", websocket_test: "/ws2", health: "/health" });
-    if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("Expected WebSocket", { status: 426 });
     const namespace = url.pathname === "/ws2" ? "battleworld-independent-test-rooms" : "battleworld-global-rooms";
+    console.log("WS_ROUTE", JSON.stringify({ path: url.pathname, namespace, upgrade: request.headers.get("Upgrade") }));
     const id = env.ROOMS.idFromName(namespace);
-    return env.ROOMS.get(id).fetch(request);
+    try {
+      const response = await env.ROOMS.get(id).fetch(request);
+      console.log("WS_DO_RESPONSE", JSON.stringify({ path: url.pathname, status: response.status, websocket: !!response.webSocket }));
+      return response;
+    } catch (error) {
+      console.error("WS_ROUTE_ERROR", error?.stack || String(error));
+      return json({ type: "room_error", message: "Falha interna ao iniciar WebSocket." }, 500);
+    }
   }
 };
 
@@ -109,15 +117,26 @@ export class BattleworldRooms {
   }
   async fetch(request) {
     await this.ready;
+    console.log("DO_FETCH_START", JSON.stringify({ upgrade: request.headers.get("Upgrade") }));
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
     // Use Durable Objects' hibernation WebSocket API. It keeps sockets
     // visible to getWebSockets() and dispatches messages to the class handlers.
     this.state.acceptWebSocket(server);
     server.serializeAttachment({ code: "", playerId: "" });
+    console.log("DO_FETCH_ACCEPTED");
     return new Response(null, { status: 101, webSocket: client });
   }
   async webSocketMessage(ws, raw) {
+    console.log("DO_WS_MESSAGE_RECEIVED", typeof raw === "string" ? raw.slice(0, 500) : "binary");
+    try {
+      await this.handleWebSocketMessage(ws, raw);
+    } catch (error) {
+      console.error("DO_WS_MESSAGE_ERROR", error?.stack || String(error));
+      this.send(ws, { type: "room_error", message: "Erro interno ao processar mensagem." });
+    }
+  }
+  async handleWebSocketMessage(ws, raw) {
     await this.ready;
     let message;
     try { message = JSON.parse(typeof raw === "string" ? raw : new TextDecoder().decode(raw)); }
