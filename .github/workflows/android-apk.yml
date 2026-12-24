@@ -3,7 +3,6 @@ name: Build Battleworld APK
 on:
   push:
     paths:
-      - "Battleworld_RPG_GitHub_Source.zip"
       - "Battleworld_RPG_Cloud_Multiplayer_Source.zip"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
@@ -29,19 +28,27 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Extract Battleworld source
+      - name: Extract cloud multiplayer source
         run: |
-          test -f Battleworld_RPG_GitHub_Source.zip
+          test -f Battleworld_RPG_Cloud_Multiplayer_Source.zip
           mkdir -p project
-          unzip -q Battleworld_RPG_GitHub_Source.zip -d project
+          unzip -q Battleworld_RPG_Cloud_Multiplayer_Source.zip -d project
+          test -f project/android/app/src/main/assets/index.html
+          grep -q "battleworld-rpg-rooms.murilosantossantos325.workers.dev/ws" project/android/app/src/main/assets/index.html
 
       - name: Build debug APK
         run: gradle -p project/android assembleDebug --no-daemon
 
+      - name: Verify cloud endpoint is packaged
+        run: |
+          APK="project/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          unzip -p "$APK" assets/index.html | grep -q "battleworld-rpg-rooms.murilosantossantos325.workers.dev/ws"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Battleworld-RPG-APK
+          name: Battleworld-RPG-Cloud-APK
           path: project/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
