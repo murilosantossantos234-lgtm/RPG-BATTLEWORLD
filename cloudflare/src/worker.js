@@ -108,11 +108,20 @@ export class BattleworldRooms {
     try { ws.send(JSON.stringify(data)); } catch {}
   }
   sendRoom(room, data) {
-    for (const ws of this.sockets()) {
+    const sockets = this.sockets();
+    let delivered = 0;
+    for (const ws of sockets) {
       try {
-        if (ws.deserializeAttachment()?.code === room.code) this.send(ws, data);
-      } catch {}
+        const attachment = ws.deserializeAttachment();
+        if (attachment?.code === room.code) {
+          this.send(ws, data);
+          delivered++;
+        }
+      } catch (error) {
+        console.error("DO_WS_ATTACHMENT_ERROR", error?.stack || String(error));
+      }
     }
+    console.log("DO_ROOM_BROADCAST", JSON.stringify({ code: room.code, type: data?.type, sockets: sockets.length, delivered }));
   }
   broadcastRoom(room) {
     this.sendRoom(room, { type: "room_update", room: this.roomView(room) });
@@ -222,9 +231,16 @@ export class BattleworldRooms {
       return;
     }
     if (type === "battle_start") {
-      if (player.id !== room.hostId) return;
+      console.log("DO_BATTLE_START", JSON.stringify({ code: room.code, playerId: player.id, hostId: room.hostId, playerCount: Object.keys(room.players).length }));
+      if (player.id !== room.hostId) {
+        console.warn("DO_BATTLE_START_REJECTED_NOT_HOST", JSON.stringify({ code: room.code, playerId: player.id }));
+        return;
+      }
       const enemy = message.enemy;
-      if (!enemy || typeof enemy !== "object" || !Number.isFinite(enemy.hp) || enemy.hp <= 0) return;
+      if (!enemy || typeof enemy !== "object" || !Number.isFinite(enemy.hp) || enemy.hp <= 0) {
+        console.warn("DO_BATTLE_START_REJECTED_ENEMY", JSON.stringify({ code: room.code, enemy }));
+        return this.send(ws, { type: "room_error", message: "Dados do inimigo inválidos para iniciar a batalha." });
+      }
       const heroes = {};
       for (const p of Object.values(room.players)) {
         const profile = p.profile || heroDefaults(p.classId);
@@ -232,6 +248,7 @@ export class BattleworldRooms {
       }
       room.battle = { id: crypto.randomUUID(), enemy: { name: String(enemy.name || "Ameaça").slice(0, 80), icon: String(enemy.icon || "☠️").slice(0, 8), hp: Math.min(100000, Math.floor(enemy.hp)), maxHp: Math.min(100000, Math.floor(enemy.hp)), damage: Math.max(1, Math.min(999, Math.floor(enemy.damage || 8))), defense: Math.max(0, Math.min(999, Math.floor(enemy.defense || 0))) }, heroes, feed: [String(enemy.intro || "A batalha começou.").slice(0, 180)], turn: 1, status: "active" };
       room.updatedAt = Date.now(); await this.persist();
+      console.log("DO_BATTLE_CREATED", JSON.stringify({ code: room.code, battleId: room.battle.id, heroCount: Object.keys(heroes).length }));
       this.sendRoom(room, { type: "battle_update", battle: room.battle });
       return;
     }
