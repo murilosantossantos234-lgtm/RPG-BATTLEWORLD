@@ -121,7 +121,7 @@ export class BattleworldRooms {
     ws.serializeAttachment({ code: room.code, playerId: player.id });
     this.send(ws, {
       type: "room_joined", room: this.roomView(room), playerId: player.id,
-      resumeToken: player.resumeToken, proposals: room.proposals, chat: room.chat, gameState: room.gameState, playerState: player.profile, battle: room.battle || null
+      resumeToken: player.resumeToken, proposals: room.proposals, chat: room.chat, gameState: room.gameState, playerState: { ...player.profile, classId: player.classId }, battle: room.battle || null
     });
     await this.persist();
     this.broadcastRoom(room);
