@@ -23,3 +23,45 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - name: Verify health endpoint
+        run: |
+          node --input-type=module <<'NODE'
+          const url = "https://battleworld-rpg-rooms.murilosantossantos325.workers.dev/health";
+          const response = await fetch(url);
+          if (!response.ok) throw new Error("Health check HTTP " + response.status);
+          const body = await response.json();
+          if (body.online !== true) throw new Error("Unexpected health response: " + JSON.stringify(body));
+          console.log("Health check passed:", body);
+          NODE
+
+      - name: Verify multiplayer WebSocket
+        run: |
+          node --input-type=module <<'NODE'
+          const ws = new WebSocket("wss://battleworld-rpg-rooms.murilosantossantos325.workers.dev/ws");
+          const timeout = setTimeout(() => { ws.close(); process.exit(1); }, 15000);
+          ws.addEventListener("open", () => {
+            ws.send(JSON.stringify({ type: "create_room", name: "HealthCheck", classId: "guardian", password: "smoke-test-1234" }));
+          });
+          ws.addEventListener("message", (event) => {
+            const msg = JSON.parse(event.data);
+            if (msg.type === "room_joined") {
+              console.log("WebSocket room test passed:", msg.room.code);
+              ws.send(JSON.stringify({ type: "leave_room" }));
+              clearTimeout(timeout);
+              ws.close();
+              process.exit(0);
+            }
+            if (msg.type === "room_error") {
+              console.error("WebSocket room test failed:", msg.message);
+              clearTimeout(timeout);
+              ws.close();
+              process.exit(1);
+            }
+          });
+          ws.addEventListener("error", () => {
+            console.error("WebSocket connection failed");
+            clearTimeout(timeout);
+            process.exit(1);
+          });
+          NODE
