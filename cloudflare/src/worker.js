@@ -41,9 +41,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/health") return json({ online: true, service: "Battleworld RPG Cloud Rooms", version: "1.0.0" });
-    if (url.pathname !== "/ws") return json({ service: "Battleworld RPG Cloud Rooms", websocket: "/ws", health: "/health" });
+    if (url.pathname !== "/ws" && url.pathname !== "/ws2") return json({ service: "Battleworld RPG Cloud Rooms", websocket: "/ws", websocket_test: "/ws2", health: "/health" });
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected WebSocket", { status: 426 });
-    const id = env.ROOMS.idFromName("battleworld-global-rooms");
+    const namespace = url.pathname === "/ws2" ? "battleworld-independent-test-rooms" : "battleworld-global-rooms";
+    const id = env.ROOMS.idFromName(namespace);
     return env.ROOMS.get(id).fetch(request);
   }
 };
