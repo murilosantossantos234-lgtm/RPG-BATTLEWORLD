@@ -68,7 +68,7 @@ jobs:
               s = s.replace(old, new)
           patterns = [
               (r"if\(b\.dataset\.combat\)\{if\(roomInfo&&!isRoomHost\(\)\)\{submitRoomProposal\('combat'.*?;return;\}if\(b\.dataset\.combat==='retreat'\)",
-               "if(b.dataset.combat){if(b.dataset.combat==='retreat'"),
+               "if(b.dataset.combat){if(b.dataset.combat==='retreat')"),
               (r"if\(b\.dataset\.item\)\{if\(roomInfo&&!isRoomHost\(\)\)\{submitRoomProposal\('item'.*?;return;\}doItem\(b\.dataset\.item\);return;\}",
                "if(b.dataset.item){doItem(b.dataset.item);return;}"),
               (r"if\(b\.dataset\.stat\)\{if\(roomInfo&&!isRoomHost\(\)\)\{submitRoomProposal\('stat'.*?;return;\}spendStat\(b\.dataset\.stat\);return;\}",
@@ -80,7 +80,12 @@ jobs:
                   raise SystemExit("Gameplay handler patch failed: " + pattern[:80])
           p.write_text(s, encoding="utf-8")
           print("Participant gameplay patch applied.")
+          script = re.search(r'<script>(.*?)</script>', s, re.S)
+          if not script:
+              raise SystemExit("Game script tag not found")
+          Path("/tmp/battleworld-game.js").write_text(script.group(1), encoding="utf-8")
           PY
+          node --check /tmp/battleworld-game.js
 
       - name: Build debug APK
         run: gradle -p project/android assembleDebug --no-daemon
