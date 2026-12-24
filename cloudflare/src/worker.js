@@ -234,7 +234,7 @@ export class BattleworldRooms {
       console.log("DO_BATTLE_START", JSON.stringify({ code: room.code, playerId: player.id, hostId: room.hostId, playerCount: Object.keys(room.players).length }));
       if (player.id !== room.hostId) {
         console.warn("DO_BATTLE_START_REJECTED_NOT_HOST", JSON.stringify({ code: room.code, playerId: player.id }));
-        return;
+        return this.send(ws, { type: "room_error", message: "Somente o anfitrião pode iniciar a batalha." });
       }
       const enemy = message.enemy;
       if (!enemy || typeof enemy !== "object" || !Number.isFinite(enemy.hp) || enemy.hp <= 0) {
