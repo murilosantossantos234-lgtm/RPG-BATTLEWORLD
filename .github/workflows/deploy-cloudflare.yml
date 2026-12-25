@@ -98,8 +98,8 @@ jobs:
             send(host, { type: "battle_start", enemy: { name: "Sentinela de Doom", hp: 120, damage: 9, defense: 2 } });
             const ack = await Promise.race([battleAckAtHost, battleErrorAtHost]);
             console.log("Battle start diagnostic:", JSON.stringify(ack));
-  if (ack.heroCount !== 2) throw new Error("Server acknowledged battle with an unexpected hero count: " + ack.heroCount);
-  if (!Array.isArray(ack.broadcastRecipients) || ack.broadcastRecipients.length !== 2) throw new Error("Battle broadcast recipient mismatch: " + JSON.stringify(ack));
+            if (ack.heroCount !== 2) throw new Error("Server acknowledged battle with an unexpected hero count: " + ack.heroCount);
+            if (!Array.isArray(ack.broadcastRecipients) || ack.broadcastRecipients.length !== 2) throw new Error("Battle broadcast recipient mismatch: " + JSON.stringify(ack));
             const battleMessage = await Promise.race([battleAtGuest, battleErrorAtGuest]);
             const battleHeroes = battleMessage.battle.heroes;
             if (Object.keys(battleHeroes).length !== 2) throw new Error("Battle did not include both heroes");
