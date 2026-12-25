@@ -43,13 +43,16 @@ jobs:
           const sockets = [];
           const queues = new Map();
           const waiters = new Map();
+          const received = new Map();
           function connect() {
             const ws = new WebSocket(url);
             sockets.push(ws);
             queues.set(ws, []);
             waiters.set(ws, []);
+            received.set(ws, []);
             ws.addEventListener("message", event => {
               const msg = JSON.parse(event.data);
+              received.get(ws).push({ at: Date.now(), type: msg.type, status: msg.battle?.status, playerId: msg.playerId, message: msg.message });
               const index = waiters.get(ws).findIndex(w => w.match(msg));
               if (index >= 0) waiters.get(ws).splice(index, 1)[0].resolve(msg);
               else queues.get(ws).push(msg);
@@ -100,7 +103,11 @@ jobs:
             console.log("Battle start diagnostic:", JSON.stringify(ack));
             if (ack.heroCount !== 2) throw new Error("Server acknowledged battle with an unexpected hero count: " + ack.heroCount);
             if (!Array.isArray(ack.broadcastRecipients) || ack.broadcastRecipients.length !== 2) throw new Error("Battle broadcast recipient mismatch: " + JSON.stringify(ack));
-            const battleMessage = await Promise.race([battleAtGuest, battleErrorAtGuest]);
+            const battleMessage = await Promise.race([
+              battleAtGuest,
+              battleErrorAtGuest,
+              new Promise((_, reject) => setTimeout(() => reject(new Error("Guest battle_update timeout; received=" + JSON.stringify(received.get(guest)) + "; ack=" + JSON.stringify(ack))), 10000))
+            ]);
             const battleHeroes = battleMessage.battle.heroes;
             if (Object.keys(battleHeroes).length !== 2) throw new Error("Battle did not include both heroes");
             if (battleHeroes[created.playerId]?.classId !== "guardian" || battleHeroes[joined.playerId]?.classId !== "mystic") throw new Error("Battle heroes are not independent");
