@@ -106,9 +106,15 @@ jobs:
             if (battleHeroes[created.playerId]?.classId !== "guardian" || battleHeroes[joined.playerId]?.classId !== "mystic") throw new Error("Battle heroes are not independent");
 
             const battleAtHost = next(host, "battle_update", m => m.battle?.enemy?.hp < 120);
+            const actionAckAtGuest = next(guest, "battle_action_result");
+            const actionErrorAtGuest = next(guest, "room_error").then(m => { throw new Error("Guest battle action rejected: " + m.message); });
             send(guest, { type: "battle_action", action: "attack" });
+            const actionAck = await Promise.race([actionAckAtGuest, actionErrorAtGuest]);
+            if (actionAck.playerId !== joined.playerId || actionAck.action !== "attack") throw new Error("Battle action acknowledgement did not match the guest action: " + JSON.stringify(actionAck));
+            if (!Array.isArray(actionAck.broadcastRecipients) || !actionAck.broadcastRecipients.includes(created.playerId)) throw new Error("Battle action was not broadcast to the host: " + JSON.stringify(actionAck));
             const changedBattle = await battleAtHost;
             if (changedBattle.battle.heroes[joined.playerId].name !== "Player 2 CI") throw new Error("Guest hero identity was not retained");
+            if (changedBattle.battle.enemy.hp !== actionAck.enemyHp) throw new Error("Host and guest received different battle states");
 
             const guestState = { scene: "ci-multiplayer-check", updatedBy: joined.playerId, marker: crypto.randomUUID() };
             const stateAtHost = next(host, "game_state", m => m.state?.marker === guestState.marker);
