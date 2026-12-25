@@ -116,18 +116,25 @@ export class BattleworldRooms {
   sendRoom(room, data) {
     const sockets = this.sockets();
     const recipients = [];
+    const failedRecipients = [];
     for (const ws of sockets) {
       try {
         const attachment = ws.deserializeAttachment();
-        if (attachment?.code === room.code) {
-          this.send(ws, data);
-          recipients.push(attachment.playerId);
-        }
+        if (attachment?.code !== room.code) continue;
+        const delivered = this.send(ws, data);
+        if (delivered) recipients.push(attachment.playerId);
+        else failedRecipients.push(attachment.playerId);
       } catch (error) {
         console.error("DO_WS_ATTACHMENT_ERROR", error?.stack || String(error));
       }
     }
-    console.log("DO_ROOM_BROADCAST", JSON.stringify({ code: room.code, type: data?.type, sockets: sockets.length, recipients }));
+    console.log("DO_ROOM_BROADCAST", JSON.stringify({
+      code: room.code,
+      type: data?.type,
+      sockets: sockets.length,
+      recipients,
+      failedRecipients
+    }));
     return recipients;
   }
   broadcastRoom(room) {
