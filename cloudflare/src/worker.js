@@ -117,23 +117,37 @@ export class BattleworldRooms {
     const sockets = this.sockets();
     const recipients = [];
     const failedRecipients = [];
+    const diagnostics = [];
     for (const ws of sockets) {
+      let attachment;
       try {
-        const attachment = ws.deserializeAttachment();
+        attachment = ws.deserializeAttachment();
         if (attachment?.code !== room.code) continue;
-        const delivered = this.send(ws, data);
-        if (delivered) recipients.push(attachment.playerId);
+        const readyState = ws.readyState;
+        const bufferedAmount = ws.bufferedAmount;
+        if (readyState !== 1) {
+          failedRecipients.push(attachment.playerId);
+          diagnostics.push({ playerId: attachment.playerId, readyState, bufferedAmount, sent: false, reason: "socket_not_open" });
+          continue;
+        }
+        const sent = this.send(ws, data);
+        if (sent) recipients.push(attachment.playerId);
         else failedRecipients.push(attachment.playerId);
+        diagnostics.push({ playerId: attachment.playerId, readyState, bufferedAmount, sent, reason: sent ? null : "send_threw" });
       } catch (error) {
+        failedRecipients.push(attachment?.playerId || "unknown");
+        diagnostics.push({ playerId: attachment?.playerId || "unknown", sent: false, reason: "attachment_or_send_error", error: String(error) });
         console.error("DO_WS_ATTACHMENT_ERROR", error?.stack || String(error));
       }
     }
+    this.lastBroadcastDiagnostics = diagnostics;
     console.log("DO_ROOM_BROADCAST", JSON.stringify({
       code: room.code,
       type: data?.type,
       sockets: sockets.length,
       recipients,
-      failedRecipients
+      failedRecipients,
+      diagnostics
     }));
     return recipients;
   }
@@ -264,7 +278,7 @@ export class BattleworldRooms {
       room.updatedAt = Date.now(); await this.persist();
       console.log("DO_BATTLE_CREATED", JSON.stringify({ code: room.code, battleId: room.battle.id, heroCount: Object.keys(heroes).length }));
       const recipients = this.sendRoom(room, { type: "battle_update", battle: room.battle });
-      this.send(ws, { type: "battle_started", battleId: room.battle.id, heroCount: Object.keys(heroes).length, broadcastRecipients: recipients, expectedPlayers: Object.keys(room.players) });
+      this.send(ws, { type: "battle_started", battleId: room.battle.id, heroCount: Object.keys(heroes).length, broadcastRecipients: recipients, expectedPlayers: Object.keys(room.players), broadcastDiagnostics: this.lastBroadcastDiagnostics || [] });
       return;
     }
     if (type === "battle_action") {
