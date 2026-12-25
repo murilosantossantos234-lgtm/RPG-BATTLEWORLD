@@ -105,7 +105,13 @@ export class BattleworldRooms {
     };
   }
   send(ws, data) {
-    try { ws.send(JSON.stringify(data)); } catch {}
+    try {
+      ws.send(JSON.stringify(data));
+      return true;
+    } catch (error) {
+      console.error("DO_WS_SEND_ERROR", JSON.stringify({ type: data?.type, error: error?.stack || String(error) }));
+      return false;
+    }
   }
   sendRoom(room, data) {
     const sockets = this.sockets();
@@ -298,9 +304,29 @@ export class BattleworldRooms {
       const current = player.profile || (player.profile = heroDefaults(player.classId));
       for (const key of ["hp", "energy"]) current[key] = hero[key];
       current.inventory = { ...hero.inventory };
-      room.updatedAt = Date.now(); await this.persist();
-      this.sendRoom(room, { type: "battle_update", battle });
-      this.sendRoom(room, { type: "player_state", playerId: player.id, profile: current });
+      room.updatedAt = Date.now();
+      await this.persist();
+      const battleRecipients = this.sendRoom(room, { type: "battle_update", battle });
+      const stateRecipients = this.sendRoom(room, { type: "player_state", playerId: player.id, profile: current });
+      console.log("DO_BATTLE_ACTION_APPLIED", JSON.stringify({
+        code: room.code,
+        battleId: battle.id,
+        playerId: player.id,
+        action,
+        enemyHp: battle.enemy.hp,
+        status: battle.status,
+        battleRecipients,
+        stateRecipients
+      }));
+      this.send(ws, {
+        type: "battle_action_result",
+        battleId: battle.id,
+        playerId: player.id,
+        action,
+        enemyHp: battle.enemy.hp,
+        status: battle.status,
+        broadcastRecipients: battleRecipients
+      });
       return;
     }
     if (type === "state_update") {
